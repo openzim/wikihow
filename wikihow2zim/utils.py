@@ -75,7 +75,7 @@ def is_not_recoverable(exc: Exception) -> bool:
     )
 
 
-@backoff.on_exception(
+retry_download = backoff.on_exception(
     backoff.expo,
     requests.exceptions.RequestException,
     giveup=is_not_recoverable,
@@ -85,6 +85,9 @@ def is_not_recoverable(exc: Exception) -> bool:
     factor=60,  # each try delayed to match 60x2^<nbtry> seconds (60, 120, 240, 480,…)
     max_value=3600,  # dont wait more than an hour
 )
+
+
+@retry_download
 def fetch(path: str, failsafe: bool = False, **params) -> str:
     """(source text, actual_paths) of a path from source website
 

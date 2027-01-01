@@ -31,11 +31,17 @@ from .utils import (
     no_trailing_slash,
     normalize_ident,
     parse_css,
+    retry_download,
     setup_s3_and_check_credentials,
     soup_link_finder,
     to_path,
     to_url,
 )
+
+
+@retry_download
+def download_illustration(source, dest):
+    handle_user_provided_file(source=source, dest=dest)
 
 
 class DomIntegrityError(Exception):
@@ -167,7 +173,7 @@ class wikihow2zim(GlobalMixin):
         # if user provided a custom favicon, retrieve that
         if not self.conf.icon:
             self.conf.icon = self.metadata["icon"]
-        handle_user_provided_file(source=self.conf.icon, dest=src_illus_fpath)
+        download_illustration(self.conf.icon, src_illus_fpath)
 
         # convert to PNG (might already be PNG but it's OK)
         illus_fpath = src_illus_fpath.with_suffix(".png")
@@ -182,30 +188,33 @@ class wikihow2zim(GlobalMixin):
 
         # download and add actual favicon (ICO file)
         favicon_fpath = self.build_dir / "favicon.ico"
-        handle_user_provided_file(source=self.metadata["favicon"], dest=favicon_fpath)
+        download_illustration(self.metadata["favicon"], favicon_fpath)
         with self.lock:
             self.creator.add_item_for("favicon.ico", fpath=favicon_fpath)
 
-        # download apple-touch-icon
+        # Reuse the original site icon unless a custom illustration was supplied.
+        apple_icon = src_illus_fpath
+        if self.conf.icon != self.metadata["icon"]:
+            apple_icon = self.build_dir / "apple-touch-icon.png"
+            download_illustration(self.metadata["icon"], apple_icon)
         with self.lock:
-            self.creator.add_item(
-                URLItem(url=self.metadata["icon"], path="apple-touch-icon.png")
-            )
+            self.creator.add_item_for("apple-touch-icon.png", fpath=apple_icon)
 
+    @retry_download
     def get_from_cache(self, url: str) -> bytes:
-        """retrieve from local cache if present, otherwise download it first
-
-        Only useful for devel/debug because there are many resources linked
-        to assets and source website is quite slow"""
+        """Cache stylesheets and their resources only after a successful download."""
         fpath = self.build_dir.joinpath(f"cache_{get_digest(url)}")
         if fpath.exists():
-            with open(fpath, "rb") as fh:
-                return fh.read()
+            return fpath.read_bytes()
 
-        with open(fpath, "wb") as fh:
-            content = self.session.get(url).content
-            fh.write(content)
-            return content
+        Global.await_pause()
+        response = self.session.get(url)
+        if response.status_code == 429:
+            Global.pause()
+        response.raise_for_status()
+        content = response.content
+        fpath.write_bytes(content)
+        return content
 
     def add_css(self, url: str, inline: bool = False) -> str:
         """Download and add a CSS URL/text, including all its dependencies

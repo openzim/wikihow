@@ -8,6 +8,11 @@ as of 1.2.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- Retry failed CSS resource downloads without caching error responses (#163).
+- Retry interrupted illustration downloads before adding them to the ZIM (#164).
+
 ## [1.2.3] - 2024-02-19
 
 ### Changed
